@@ -1,0 +1,82 @@
+spring:
+  application:
+    name: supplier-webhook-service
+
+  datasource:
+    url: jdbc:h2:mem:supplierwebhook;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-stacktrace: never
+    include-message: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+app:
+  tenant-secrets:
+    demo-tenant: ${DEMO_TENANT_SECRET:local-demo-secret-change-me}
+
+  rate-limit:
+    max-requests: 10
+    window-seconds: 60
+
+  oauth2:
+    token-uri: ${OAUTH2_TOKEN_URI:http://localhost:8080/mock/oauth/token}
+    client-id: ${OAUTH2_CLIENT_ID:demo-client}
+    client-secret: ${OAUTH2_CLIENT_SECRET:demo-client-secret-change-me}
+    scope: ${OAUTH2_SCOPE:webhooks.sync}
+    connect-timeout-ms: ${OAUTH2_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${OAUTH2_READ_TIMEOUT_MS:3000}
+    refresh-ratio: 0.20
+    min-refresh-skew-seconds: 5
+    max-refresh-skew-seconds: 60
+    mock:
+      enabled: ${OAUTH2_MOCK_ENABLED:true}
+      token-ttl-seconds: ${OAUTH2_MOCK_TOKEN_TTL_SECONDS:300}
+
+  supplier-api:
+    base-url: ${SUPPLIER_API_BASE_URL:http://localhost:8080/mock/suppliers}
+    connect-timeout-ms: ${SUPPLIER_API_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${SUPPLIER_API_READ_TIMEOUT_MS:3000}
+    mock:
+      enabled: ${SUPPLIER_API_MOCK_ENABLED:true}
+
+  logistics-api:
+    base-url: ${LOGISTICS_API_BASE_URL:http://localhost:8080/mock/logistics}
+    connect-timeout-ms: ${LOGISTICS_API_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${LOGISTICS_API_READ_TIMEOUT_MS:3000}
+    mock:
+      enabled: ${LOGISTICS_API_MOCK_ENABLED:true}
+
+  enrichment:
+    overall-timeout-ms: ${ENRICHMENT_OVERALL_TIMEOUT_MS:4000}
+    core-pool-size: ${ENRICHMENT_CORE_POOL_SIZE:4}
+    max-pool-size: ${ENRICHMENT_MAX_POOL_SIZE:8}
+    queue-capacity: ${ENRICHMENT_QUEUE_CAPACITY:50}
+    batch-size: ${ENRICHMENT_BATCH_SIZE:20}
+    stale-processing-timeout-seconds: ${ENRICHMENT_STALE_PROCESSING_SECONDS:120}
+
+logging:
+  level:
+    com.domesly.supplierwebhook: INFO

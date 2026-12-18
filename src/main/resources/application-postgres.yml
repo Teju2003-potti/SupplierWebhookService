@@ -1,0 +1,29 @@
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/supplier_webhook_db}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+  h2:
+    console:
+      enabled: false
+
+app:
+  oauth2:
+    token-uri: ${OAUTH2_TOKEN_URI}
+    client-id: ${OAUTH2_CLIENT_ID}
+    client-secret: ${OAUTH2_CLIENT_SECRET}
+    mock:
+      enabled: ${OAUTH2_MOCK_ENABLED:false}
+  supplier-api:
+    base-url: ${SUPPLIER_API_BASE_URL}
+    mock:
+      enabled: ${SUPPLIER_API_MOCK_ENABLED:false}
+  logistics-api:
+    base-url: ${LOGISTICS_API_BASE_URL}
+    mock:
+      enabled: ${LOGISTICS_API_MOCK_ENABLED:false}
