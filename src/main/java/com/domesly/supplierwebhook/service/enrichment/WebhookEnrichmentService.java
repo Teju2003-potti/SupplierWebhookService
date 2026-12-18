@@ -119,7 +119,7 @@ public class WebhookEnrichmentService {
             return CallOutcome.success(profile, json);
         } catch (RuntimeException ex) {
             log.warn("Supplier enrichment failed for event {} (tenant={}, supplierId={}): {}",
-                    eventId, tenantId, supplierId, ex.getMessage());
+        eventId, tenantId, supplierId, ex.getMessage(), ex);
             return CallOutcome.failure(ex.getMessage());
         }
     }
@@ -131,8 +131,8 @@ public class WebhookEnrichmentService {
             log.info("Enriched event {} (tenant={}) with shipment {}", eventId, tenantId, info.shipmentId());
             return CallOutcome.success(info, json);
         } catch (RuntimeException ex) {
-            log.warn("Logistics enrichment failed for event {} (tenant={}, shipmentId={}): {}",
-                    eventId, tenantId, shipmentId, ex.getMessage());
+           log.warn("Logistics enrichment failed for event {} (tenant={}, shipmentId={}): {}",
+        eventId, tenantId, shipmentId, ex.getMessage(), ex);
             return CallOutcome.failure(ex.getMessage());
         }
     }
