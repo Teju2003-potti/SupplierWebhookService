@@ -48,12 +48,13 @@ public class WebhookIngestionService {
             return new Result("INVALID_SIGNATURE", false);
         }
 
-        if (!rateLimiter.allow(tenantId)) {
-            return new Result("RATE_LIMITED", false);
-        }
-
+        // Replayed events are acknowledged as duplicates without consuming the tenant's ingress quota.
         if (repository.findByTenantIdAndEventId(tenantId, eventId).isPresent()) {
             return new Result("DUPLICATE", true);
+        }
+
+        if (!rateLimiter.allow(tenantId)) {
+            return new Result("RATE_LIMITED", false);
         }
 
         try {

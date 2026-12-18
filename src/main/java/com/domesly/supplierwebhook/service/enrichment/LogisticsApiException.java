@@ -6,6 +6,7 @@ public class LogisticsApiException extends RuntimeException {
         NOT_FOUND,
         UNAUTHORIZED,
         HTTP_ERROR,
+        RATE_LIMITED,
         INVALID_XML,
         TIMEOUT,
         NETWORK_ERROR

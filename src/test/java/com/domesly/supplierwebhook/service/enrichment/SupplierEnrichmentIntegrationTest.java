@@ -167,7 +167,8 @@ class SupplierEnrichmentIntegrationTest {
                     shortTimeoutProps,
                     authorizedHttpClient,
                     RestClient.builder().requestFactory(factory),
-                    objectMapper
+                    objectMapper,
+                    new TokenBucketRateLimiter(1000, 1000)
             );
 
             assertThatThrownBy(() -> timeoutClient.fetchSupplier("SUP-100"))

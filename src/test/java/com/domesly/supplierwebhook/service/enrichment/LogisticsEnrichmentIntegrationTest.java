@@ -151,7 +151,8 @@ class LogisticsEnrichmentIntegrationTest {
                     shortTimeoutProps,
                     authorizedHttpClient,
                     RestClient.builder().requestFactory(factory),
-                    xmlParser
+                    xmlParser,
+                    new TokenBucketRateLimiter(1000, 1000)
             );
 
             assertThatThrownBy(() -> timeoutClient.fetchShipment("SHP-100"))

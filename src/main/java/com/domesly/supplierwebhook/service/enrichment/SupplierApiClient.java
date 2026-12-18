@@ -23,16 +23,19 @@ public class SupplierApiClient {
     private final OAuth2AuthorizedHttpClient authorizedHttpClient;
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
+    private final TokenBucketRateLimiter vendorRateLimiter;
 
     public SupplierApiClient(
             SupplierApiProperties properties,
             OAuth2AuthorizedHttpClient authorizedHttpClient,
             @Qualifier("supplierRestClientBuilder") RestClient.Builder restClientBuilder,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            TokenBucketRateLimiter vendorRateLimiter) {
         this.properties = properties;
         this.authorizedHttpClient = authorizedHttpClient;
         this.restClient = restClientBuilder.build();
         this.objectMapper = objectMapper;
+        this.vendorRateLimiter = vendorRateLimiter;
     }
 
     public SupplierProfile fetchSupplier(String supplierId) {
@@ -51,13 +54,15 @@ public class SupplierApiClient {
                 .toUriString();
 
         try {
-            String rawJson = authorizedHttpClient.executeWithBearerRetry(token ->
-                    restClient.get()
+            String rawJson = authorizedHttpClient.executeWithBearerRetry(token -> {
+                    vendorRateLimiter.acquire("supplier");
+                    return restClient.get()
                             .uri(uri)
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                             .accept(MediaType.APPLICATION_JSON)
                             .retrieve()
-                            .body(String.class));
+                            .body(String.class);
+            });
 
             return parseAndValidate(rawJson, supplierId);
         } catch (SupplierApiException ex) {
@@ -66,6 +71,10 @@ public class SupplierApiClient {
             throw new SupplierApiException(
                     SupplierApiException.ErrorType.NOT_FOUND,
                     "Supplier not found: " + supplierId, ex);
+        } catch (HttpClientErrorException.TooManyRequests ex) {
+            throw new SupplierApiException(
+                    SupplierApiException.ErrorType.RATE_LIMITED,
+                    "Supplier API rate limit exceeded" + retryAfterSuffix(ex), ex);
         } catch (HttpClientErrorException.Unauthorized ex) {
             throw new SupplierApiException(
                     SupplierApiException.ErrorType.UNAUTHORIZED,
@@ -88,6 +97,11 @@ public class SupplierApiClient {
                     SupplierApiException.ErrorType.UNAUTHORIZED,
                     "Unable to acquire OAuth2 token for Supplier API", ex);
         }
+    }
+
+    private String retryAfterSuffix(HttpClientErrorException ex) {
+        String retryAfter = ex.getResponseHeaders() == null ? null : ex.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER);
+        return retryAfter == null ? "" : "; retry after " + retryAfter + " seconds";
     }
 
     private SupplierProfile parseAndValidate(String rawJson, String requestedSupplierId) {

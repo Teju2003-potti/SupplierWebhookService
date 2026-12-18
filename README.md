@@ -38,14 +38,15 @@ flowchart LR
 | `GlobalExceptionHandler` | `api` | Returns clean JSON error bodies for missing headers / bad requests / unexpected errors without leaking stack traces. |
 | `HmacVerifier` | `service` | Computes `HMAC-SHA256` over raw UTF-8 payload and compares using constant-time `MessageDigest.isEqual`. |
 | `TenantRateLimiter` | `service` | Fixed-window limit (`10` requests / `60s` per tenant) using `PESSIMISTIC_WRITE` row lock in an isolated `REQUIRES_NEW` transaction. |
-| `WebhookIngestionService` | `service` | Validates tenant -> HMAC -> rate limit -> idempotent save (`uk_tenant_event` unique constraint). |
+| `WebhookIngestionService` | `service` | Validates tenant -> HMAC -> duplicate check -> tenant rate limit -> idempotent save (`uk_tenant_event` unique constraint). |
 | `OAuth2TokenService` | `service.oauth` | Caches access tokens in memory with `ReentrantLock` single-flight refresh, expiry tracking, and adaptive refresh lead time (`refreshRatio` + observed fetch latency). |
 | `OAuth2AuthorizedHttpClient` | `service.oauth` | Attaches Bearer tokens and retries downstream HTTP calls **once** after HTTP `401`. |
-| `SupplierApiClient` | `service.enrichment` | Calls Supplier JSON API via `RestClient`, validates `SupplierProfile`, and classifies `404`, HTTP errors, invalid JSON, and timeouts. |
-| `LogisticsApiClient` & `LogisticsXmlParser` | `service.enrichment` | Calls Logistics XML API and parses `<shipment>` safely with `DOCTYPE` and external entities disabled (XXE-hardened). |
+| `SupplierApiClient` | `service.enrichment` | Acquires a supplier token-bucket permit before outbound calls; validates `SupplierProfile` and classifies `404`, `429`, HTTP errors, invalid JSON, and timeouts. |
+| `LogisticsApiClient` & `LogisticsXmlParser` | `service.enrichment` | Acquires a logistics token-bucket permit before outbound calls; parses `<shipment>` safely and classifies upstream `429` responses. |
 | `WebhookEnrichmentService` | `service.enrichment` | Extracts `supplierId`/`shipmentId` from JSON or XML payloads and executes upstream calls concurrently on bounded `enrichmentExecutor` with overall timeout and partial-failure preservation. |
 | `WebhookRetryService` | `service` | `@Scheduled` worker claiming due events in a short TX, enriching outside any DB TX, and recording `PROCESSED`, `RETRY_SCHEDULED` (`2s`, `4s`), or `DEAD_LETTER` (3 attempts) in a second short TX. |
-| `MockOAuth2Controller`, `MockSupplierController`, `MockLogisticsController` | `mock` | **Simulated** local endpoints enabled only when `*.mock.enabled=true` for dev/testing without real credentials. |
+| `MockOAuth2Controller`, `MockSupplierController`, `MockLogisticsController` | `mock` | **Simulated** local endpoints enabled only when `*.mock.enabled=true`; `SUP-429` and `SHP-429` simulate HTTP 429 with `Retry-After: 3`. |
+| `TokenBucketRateLimiter` | `service.enrichment` | Per-vendor outbound token bucket; default capacity `10`, refill `5` tokens/second, independently keyed for supplier and logistics. |
 
 ---
 
@@ -70,7 +71,7 @@ flowchart LR
 
 ## Environment Variables
 
-Copy `.env.example` to `.env` for production/Docker runs (never commit `.env` or real secrets).
+Set environment variables in your shell or deployment platform. Do not commit real secrets.
 
 | Variable | Description | Default (`application.yml`) |
 |---|---|---|
@@ -88,6 +89,8 @@ Copy `.env.example` to `.env` for production/Docker runs (never commit `.env` or
 | `LOGISTICS_API_BASE_URL` | Logistics XML API base URL | `http://localhost:8080/mock/logistics` |
 | `LOGISTICS_API_MOCK_ENABLED` | Enable simulated `/mock/logistics/{id}` | `true` (`false` in `postgres` profile) |
 | `ENRICHMENT_OVERALL_TIMEOUT_MS` | Overall timeout for parallel upstream calls | `4000` |
+| `VENDOR_RATE_LIMIT_CAPACITY` | Outbound token bucket capacity per vendor | `10` |
+| `VENDOR_RATE_LIMIT_REFILL_PER_SECOND` | Outbound token refill rate per vendor | `5` |
 
 ---
 
@@ -157,7 +160,7 @@ Invoke-RestMethod -Uri "http://localhost:8080/api/v1/webhooks/demo-tenant" -Meth
   -ContentType "application/xml" -Body $xmlBody
 ```
 
-A Postman collection with automatic HMAC pre-request signing is also included at `postman/SupplierWebhookService.postman_collection.json`.
+
 
 ---
 
@@ -182,9 +185,10 @@ When `mock.enabled=true` (default in `application.yml`, disabled in `application
 - Events stuck in `PROCESSING` longer than `staleProcessingTimeoutSeconds` (`120s`) are automatically reclaimed on subsequent polls.
 
 ### Rate Limiting
-- Fixed-window limit of `10` validly signed requests per `60` seconds per configured tenant.
-- Unknown tenants (`404`) and invalid HMAC signatures (`401`) are rejected **before** consuming rate-limit quota.
-- Exceeding the limit returns HTTP `429` (`RATE_LIMITED`).
+- Inbound tenant webhook protection remains a fixed-window limit of `10` validly signed, non-duplicate requests per `60` seconds per configured tenant.
+- Outbound supplier and logistics calls each use a separate token bucket. Defaults are capacity `10` and refill `5` tokens/second; configure with `VENDOR_RATE_LIMIT_CAPACITY` and `VENDOR_RATE_LIMIT_REFILL_PER_SECOND`.
+- Unknown tenants (`404`), invalid HMAC signatures (`401`), and already-persisted duplicate event IDs are rejected/acknowledged before consuming inbound quota.
+- Upstream HTTP `429` is classified as `RATE_LIMITED`; a provided `Retry-After` value is included in the exception message. The existing event retry scheduler still uses its configured exponential backoff; it does not yet schedule directly from `Retry-After`.
 
 ---
 
@@ -200,19 +204,19 @@ mvn clean test
 
 1. **Simulated Upstream APIs**: By default (`application.yml`), OAuth2, Supplier JSON, and Logistics XML point to local `/mock/*` endpoints because no real external partner credentials were provided.
 2. **In-Memory OAuth2 Token Cache**: `OAuth2TokenService` caches tokens in JVM memory (`AtomicReference`); in a multi-instance deployment, each instance acquires and caches its own token.
-3. **Database-Local Coordination (Not Redis)**: `TenantRateLimiter` and `WebhookEventRepository.findDueEventsForUpdate` coordinate concurrent workers via relational database `PESSIMISTIC_WRITE` row locks. This works across instances sharing the same PostgreSQL database, but is not a Redis distributed rate limiter and is single-process only when using in-memory H2.
+3. **Coordination boundaries**: webhook duplicate prevention uses a database unique constraint and worker claiming uses database row locks; these coordinate instances sharing the same database, but there is no explicit Redis/distributed lock service. The outbound token bucket is currently JVM-local, so multiple service instances each have their own vendor quota bucket. Use a shared atomic store (for example Redis or a database-backed token bucket) before claiming a globally enforced vendor quota in a multi-instance deployment.
 4. **H2 `ddl-auto: update`**: Convenient for local development and demo startups; for high-rigor production migrations, Flyway or Liquibase is recommended.
 
 ---
 
 ## Docker & Deployment
 
-### Run with Docker Compose (App + PostgreSQL)
+### Build and run with Docker
 ```powershell
-$env:POSTGRES_PASSWORD="change-me-local-pg"
-docker compose up --build
+docker build -t supplier-webhook-service .
+docker run --rm -p 8080:8080 supplier-webhook-service
 ```
-The service will be available at `http://localhost:8080` and PostgreSQL on host port `5434`.
+The default container profile uses the configured application defaults. For durable multi-instance deployment, configure the PostgreSQL profile and a managed PostgreSQL database.
 
 ### Cloud PaaS Deployment (Render / Railway / Fly.io)
 1. Build using the included multi-stage `Dockerfile`.

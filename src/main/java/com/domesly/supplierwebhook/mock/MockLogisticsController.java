@@ -68,6 +68,14 @@ public class MockLogisticsController {
                     .body("<error>unauthorized</error>");
         }
 
+        if ("SHP-429".equals(shipmentId)) {
+            log.warn("Simulated logistics API returning 429 for {}", shipmentId);
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .header(HttpHeaders.RETRY_AFTER, "3")
+                    .contentType(MediaType.APPLICATION_XML)
+                    .body("<error>rate_limited</error>");
+        }
+
         if ("SHP-ERROR".equals(shipmentId)) {
             log.warn("Simulated logistics API returning 503 for {}", shipmentId);
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)

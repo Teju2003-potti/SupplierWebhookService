@@ -6,6 +6,7 @@ public class SupplierApiException extends RuntimeException {
         NOT_FOUND,
         UNAUTHORIZED,
         HTTP_ERROR,
+        RATE_LIMITED,
         INVALID_JSON,
         TIMEOUT,
         NETWORK_ERROR

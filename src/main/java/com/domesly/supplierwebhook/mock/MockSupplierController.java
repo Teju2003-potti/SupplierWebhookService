@@ -66,6 +66,13 @@ public class MockSupplierController {
                     .body(Map.of("error", "unauthorized"));
         }
 
+        if ("SUP-429".equals(supplierId)) {
+            log.warn("Simulated supplier API returning 429 for {}", supplierId);
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .header(HttpHeaders.RETRY_AFTER, "3")
+                    .body(Map.of("error", "rate_limited", "retryAfterSeconds", 3));
+        }
+
         if ("SUP-ERROR".equals(supplierId)) {
             log.warn("Simulated supplier API returning 503 for {}", supplierId);
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)

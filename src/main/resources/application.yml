@@ -41,6 +41,10 @@ app:
     max-requests: 10
     window-seconds: 60
 
+  vendor-rate-limit:
+    capacity: ${VENDOR_RATE_LIMIT_CAPACITY:10}
+    refill-per-second: ${VENDOR_RATE_LIMIT_REFILL_PER_SECOND:5}
+
   oauth2:
     token-uri: ${OAUTH2_TOKEN_URI:http://localhost:8080/mock/oauth/token}
     client-id: ${OAUTH2_CLIENT_ID:demo-client}

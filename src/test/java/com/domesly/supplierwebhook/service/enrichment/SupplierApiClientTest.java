@@ -60,7 +60,7 @@ class SupplierApiClientTest {
         supplierServer = MockRestServiceServer.bindTo(supplierBuilder).build();
 
         ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
-        supplierApiClient = new SupplierApiClient(supplierProperties, authorizedHttpClient, supplierBuilder, objectMapper);
+        supplierApiClient = new SupplierApiClient(supplierProperties, authorizedHttpClient, supplierBuilder, objectMapper, new TokenBucketRateLimiter(1000, 1000));
     }
 
     @Test
@@ -193,4 +193,25 @@ class SupplierApiClientTest {
                 .satisfies(ex -> assertThat(((SupplierApiException) ex).getErrorType())
                         .isEqualTo(SupplierApiException.ErrorType.TIMEOUT));
     }
+    @Test
+    void mapsUpstream429ToRateLimitedErrorAndPreservesRetryAfter() {
+        oauthServer.expect(requestTo("https://auth.example.test/oauth/token"))
+                .andRespond(withSuccess(
+                        "{\"access_token\":\"tok-429\",\"token_type\":\"Bearer\",\"expires_in\":300}",
+                        MediaType.APPLICATION_JSON));
+        supplierServer.expect(requestTo("https://suppliers.example.test/v1/suppliers/SUP-429"))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS)
+                        .header(HttpHeaders.RETRY_AFTER, "3"));
+
+        assertThatThrownBy(() -> supplierApiClient.fetchSupplier("SUP-429"))
+                .isInstanceOf(SupplierApiException.class)
+                .satisfies(ex -> {
+                    SupplierApiException apiException = (SupplierApiException) ex;
+                    assertThat(apiException.getErrorType()).isEqualTo(SupplierApiException.ErrorType.RATE_LIMITED);
+                    assertThat(apiException.getMessage()).contains("3 seconds");
+                });
+        oauthServer.verify();
+        supplierServer.verify();
+    }
+
 }

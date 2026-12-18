@@ -61,7 +61,8 @@ class LogisticsApiClientTest {
                 logisticsProperties,
                 authorizedHttpClient,
                 logisticsBuilder,
-                new LogisticsXmlParser()
+                new LogisticsXmlParser(),
+                new TokenBucketRateLimiter(1000, 1000)
         );
     }
 
@@ -161,4 +162,25 @@ class LogisticsApiClientTest {
                 .satisfies(ex -> assertThat(((LogisticsApiException) ex).getErrorType())
                         .isEqualTo(LogisticsApiException.ErrorType.TIMEOUT));
     }
+    @Test
+    void mapsUpstream429ToRateLimitedErrorAndPreservesRetryAfter() {
+        oauthServer.expect(requestTo("https://auth.example.test/oauth/token"))
+                .andRespond(withSuccess(
+                        "{\"access_token\":\"tok-429\",\"token_type\":\"Bearer\",\"expires_in\":300}",
+                        MediaType.APPLICATION_JSON));
+        logisticsServer.expect(requestTo("https://logistics.example.test/v1/shipments/SHP-429"))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS)
+                        .header(HttpHeaders.RETRY_AFTER, "3"));
+
+        assertThatThrownBy(() -> logisticsApiClient.fetchShipment("SHP-429"))
+                .isInstanceOf(LogisticsApiException.class)
+                .satisfies(ex -> {
+                    LogisticsApiException apiException = (LogisticsApiException) ex;
+                    assertThat(apiException.getErrorType()).isEqualTo(LogisticsApiException.ErrorType.RATE_LIMITED);
+                    assertThat(apiException.getMessage()).contains("3 seconds");
+                });
+        oauthServer.verify();
+        logisticsServer.verify();
+    }
+
 }

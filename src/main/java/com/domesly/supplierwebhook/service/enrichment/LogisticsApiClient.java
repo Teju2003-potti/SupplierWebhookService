@@ -19,16 +19,19 @@ public class LogisticsApiClient {
     private final OAuth2AuthorizedHttpClient authorizedHttpClient;
     private final RestClient restClient;
     private final LogisticsXmlParser xmlParser;
+    private final TokenBucketRateLimiter vendorRateLimiter;
 
     public LogisticsApiClient(
             LogisticsApiProperties properties,
             OAuth2AuthorizedHttpClient authorizedHttpClient,
             @Qualifier("logisticsRestClientBuilder") RestClient.Builder restClientBuilder,
-            LogisticsXmlParser xmlParser) {
+            LogisticsXmlParser xmlParser,
+            TokenBucketRateLimiter vendorRateLimiter) {
         this.properties = properties;
         this.authorizedHttpClient = authorizedHttpClient;
         this.restClient = restClientBuilder.build();
         this.xmlParser = xmlParser;
+        this.vendorRateLimiter = vendorRateLimiter;
     }
 
     public LogisticsShipmentInfo fetchShipment(String shipmentId) {
@@ -47,13 +50,15 @@ public class LogisticsApiClient {
                 .toUriString();
 
         try {
-            String rawXml = authorizedHttpClient.executeWithBearerRetry(token ->
-                    restClient.get()
+            String rawXml = authorizedHttpClient.executeWithBearerRetry(token -> {
+                    vendorRateLimiter.acquire("logistics");
+                    return restClient.get()
                             .uri(uri)
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                             .accept(MediaType.APPLICATION_XML, MediaType.TEXT_XML)
                             .retrieve()
-                            .body(String.class));
+                            .body(String.class);
+            });
 
             return xmlParser.parseShipmentXml(rawXml);
         } catch (LogisticsApiException ex) {
@@ -62,6 +67,11 @@ public class LogisticsApiClient {
             throw new LogisticsApiException(
                     LogisticsApiException.ErrorType.NOT_FOUND,
                     "Shipment not found: " + shipmentId, ex);
+        } catch (HttpClientErrorException.TooManyRequests ex) {
+            String retryAfter = ex.getResponseHeaders() == null ? null : ex.getResponseHeaders().getFirst(HttpHeaders.RETRY_AFTER);
+            throw new LogisticsApiException(
+                    LogisticsApiException.ErrorType.RATE_LIMITED,
+                    "Logistics API rate limit exceeded" + (retryAfter == null ? "" : "; retry after " + retryAfter + " seconds"), ex);
         } catch (HttpClientErrorException.Unauthorized ex) {
             throw new LogisticsApiException(
                     LogisticsApiException.ErrorType.UNAUTHORIZED,
